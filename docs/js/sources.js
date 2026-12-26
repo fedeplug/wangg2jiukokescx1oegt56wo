@@ -27,32 +27,55 @@
     const dLng = km / (111.32 * Math.max(Math.cos(rad(c.lat)), 0.05));
     return { south: Math.max(c.lat - dLat, -85), north: Math.min(c.lat + dLat, 85), west: c.lng - dLng, east: c.lng + dLng };
   }
-  function tiles(c, km, n) {
-    const b = bbox(c, km), out = [];
-    const h = (b.north - b.south) / n, w = (b.east - b.west) / n;
-    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
-      out.push({ south: b.south + i * h, north: b.south + (i + 1) * h, west: b.west + j * w, east: b.west + (j + 1) * w });
-    }
-    return out;
-  }
+  /* ---------- staying inside Google's free amounts ---------- */
+  // Google gives every kind of request a free amount per month (Google Maps Platform price list, December 2026) and bills
+  // what goes beyond it. WanderMe counts each request it makes and stops at 90 % of that amount, shared out between the
+  // devices that use the key. The daily limits set in Google Cloud (README, "Google setup") are the second guard.
+  const GOOGLE_FREE = {
+    search: { label: 'Place searches',        free: 1000 },  // Text Search Enterprise + Atmosphere: they ask for ratings and descriptions
+    photo:  { label: 'Photos',                free: 1000 },  // Place Details Photos: every photo loaded counts
+    saved:  { label: 'Saved-place refreshes', free: 1000 },  // Place Details Enterprise + Atmosphere
+    map:    { label: 'Map loads',             free: 10000 }, // Dynamic Maps: one each time the app starts
+    typing: { label: 'Search-box typing',     free: 10000 }, // Autocomplete Requests: every keystroke counts here, more than Google bills
+    pick:   { label: 'Search-box picks',      free: 10000 }, // Place Details Essentials: location and viewport only
+  };
+  const SHARE = 0.9;
+  // Google's billing month runs on Pacific time.
+  const googleMonth = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit' }).format(new Date());
 
-  /* ---------- daily safety cap on Google searches ---------- */
-  const today = () => new Date().toISOString().slice(0, 10);
-  const Usage = {
-    get() {
-      const u = JSON.parse(localStorage.getItem('wander.usage') || '{}');
-      return u.date === today() ? u : { date: today(), count: 0 };
+  const Budget = {
+    kinds: GOOGLE_FREE,
+    devices() { const d = Math.round(+localStorage.getItem('wander.devices')); return d >= 1 && d <= 20 ? d : 2; },
+    limit(kind) { return Math.floor(GOOGLE_FREE[kind].free * SHARE / this.devices()); },
+    read() {
+      let u = null;
+      try { u = JSON.parse(localStorage.getItem('wander.budget')); } catch { /* unreadable: the month starts again */ }
+      return u && u.month === googleMonth() ? u : { month: googleMonth() };
     },
-    cap() { return +localStorage.getItem('wander.cap') || 40; },
-    take(n = 1) {
-      const u = this.get();
-      if (u.count + n > this.cap()) {
-        const e = new Error(`Daily safety cap reached (${this.cap()} Google searches). Raise it in Settings or try tomorrow.`);
-        e.cap = true; throw e;
-      }
-      u.count += n; localStorage.setItem('wander.usage', JSON.stringify(u));
+    used(kind) { return this.read()[kind] || 0; },
+    left(kind) { return Math.max(0, this.limit(kind) - this.used(kind)); },
+    can(kind, n = 1) { return this.left(kind) >= n; },
+    take(kind, n = 1) {
+      if (!this.can(kind, n)) throw capError(kind);
+      const u = this.read();
+      u[kind] = (u[kind] || 0) + n;
+      localStorage.setItem('wander.budget', JSON.stringify(u));
     },
   };
+  function capError(kind) {
+    return Object.assign(new Error(`This device has used its share of Google’s free ${GOOGLE_FREE[kind].label.toLowerCase()} for this month (${Budget.limit(kind)}). It starts again on the 1st.`), { cap: true, kind });
+  }
+
+  // Once a daily limit set in Google Cloud is reached, Google refuses requests until midnight Pacific time.
+  const isQuotaError = err => !!err && !err.cap && /RESOURCE_EXHAUSTED|quota|\b429\b|rate.?limit/i.test(`${err.message || err} ${err.code || ''}`);
+  function googleResetTime() {
+    const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', minute: 'numeric', hourCycle: 'h23' }).formatToParts(new Date());
+    const h = +parts.find(x => x.type === 'hour').value, m = +parts.find(x => x.type === 'minute').value;
+    return new Date(Date.now() + (24 * 60 - h * 60 - m) * 60000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  }
+  function quotaError(what) {
+    return Object.assign(new Error(`Google’s daily limit for ${what} is used up. It starts again at ${googleResetTime()}.`), { quota: true });
+  }
 
   /* ---------- Google Places ---------- */
   let PlaceCls = null;
@@ -73,8 +96,7 @@
       summary: p.editorialSummary || '',
       address: p.formattedAddress || '',
       url: p.googleMapsURI || null,
-      photo: ph ? ph.getURI({ maxWidth: 800 }) : null,
-      thumb: ph ? ph.getURI({ maxWidth: 160 }) : null,
+      photo: ph ? ph.getURI({ maxWidth: 800 }) : null,   // only an address: nothing loads, and nothing is billed, until googlePhoto()
       photoCredit: ph && ph.authorAttributions && ph.authorAttributions[0]
         ? { name: ph.authorAttributions[0].displayName, uri: ph.authorAttributions[0].uri } : null,
       types: p.types || [],
@@ -84,29 +106,47 @@
   async function googleText(cat, query, rect, opts = {}) {
     const key = [cat, query, rect.south.toFixed(3), rect.west.toFixed(3), rect.north.toFixed(3), rect.east.toFixed(3)].join('|');
     if (memCache.has(key)) return memCache.get(key);
-    Usage.take(1);
     const Place = await places();
     const req = { textQuery: query, fields: G_FIELDS, locationRestriction: rect, maxResultCount: 20, language: 'en' };
     if (opts.type) { req.includedType = opts.type; req.useStrictTypeFiltering = false; }
+    const ask = () => { Budget.take('search'); return Place.searchByText(req); };   // every attempt counts, a refused one too
     let res;
     try {
-      res = await Place.searchByText(req);
-    } catch (err) {
-      // Some type/region combos are rejected — retry once without the type filter.
-      if (opts.type) { delete req.includedType; delete req.useStrictTypeFiltering; res = await Place.searchByText(req); }
-      else throw err;
-    }
+      try { res = await ask(); }
+      catch (err) {
+        if (err.cap || isQuotaError(err) || !opts.type) throw err;
+        // Some type and region combinations are refused: once more without the type.
+        delete req.includedType; delete req.useStrictTypeFiltering;
+        res = await ask();
+      }
+    } catch (err) { throw isQuotaError(err) ? quotaError('searches') : err; }
     const out = (res.places || []).filter(p => p.location).map(p => fromGoogle(p, cat));
     memCache.set(key, out);
     return out;
   }
 
   async function placeById(gid, cat) {
-    Usage.take(1);
+    Budget.take('saved');
     const Place = await places();
     const p = new Place({ id: gid });
-    await p.fetchFields({ fields: G_FIELDS });
+    try { await p.fetchFields({ fields: G_FIELDS }); }
+    catch (err) { throw isQuotaError(err) ? quotaError('place details') : err; }
     return fromGoogle(p, cat);
+  }
+
+  // Google bills every photo it sends. So a photo loads only when its place is opened, and once per visit:
+  // the loaded picture is kept here and shown again from memory.
+  const photoCache = new Map();
+  function googlePhoto(p) {
+    if (photoCache.has(p.id)) return photoCache.get(p.id);
+    if (p.source !== 'google' || !p.photo || !Budget.can('photo')) return null;
+    Budget.take('photo');
+    const img = new Image();
+    img.alt = '';
+    img.onerror = () => { img.dataset.failed = '1'; };
+    img.src = p.photo;
+    photoCache.set(p.id, img);
+    return img;
   }
 
   /* ---------- OpenStreetMap (Overpass) ---------- */
@@ -156,7 +196,7 @@
       rating: null, count: 0,
       summary: t.description || extra.join(' · '),
       address: '', url: null,
-      photo: /^https?:\/\//.test(t.image || '') ? t.image : null, thumb: null,
+      photo: /^https?:\/\//.test(t.image || '') ? t.image : null,
       wiki: t.wikipedia || null, wikidata: t.wikidata || null,
       osmUrl: `https://www.openstreetmap.org/${el.type}/${el.id}`,
     };
@@ -213,7 +253,7 @@
           id: `o:relation/${t.id}`, source: 'osm', cat: 'hike', name: t.name, lat: p.lat, lng: p.lng,
           rating: null, count: 0,
           summary: [lenKm ? `${lenKm < 10 ? lenKm.toFixed(1) : Math.round(lenKm)} km trail` : 'Trail', d.description && d.description !== t.name ? d.description : ''].filter(Boolean).join(' · '),
-          address: '', url: null, photo: null, thumb: null,
+          address: '', url: null, photo: null,
           wiki, wikidata: tags.wikidata || null, group: t.group,
           osmUrl: `https://hiking.waymarkedtrails.org/#route?id=${t.id}`,
         });
@@ -275,46 +315,37 @@
 
   /* ---------- public API ---------- */
   async function explore(center, km, cats, onProgress) {
-    const n = km <= 30 ? 1 : 2;          // 1 or 4 tiles per category: keeps Google usage low
-    const rects = tiles(center, km, n);
-    const jobs = [];
-    const errors = [];
-    for (const cat of cats) {
-      const def = CATS[cat];
-      for (const r of rects) jobs.push(googleText(cat, def.gQuery, r, { type: def.gType }).catch(e => { errors.push(e); return []; }));
-    }
+    const rect = bbox(center, km), errors = [];
+    // One Google search per filter that is on (Google's 20 best matches each), and only when this device's share
+    // of the free amount allows the whole search.
+    const gCats = Budget.can('search', cats.length) ? cats : [];
+    if (gCats.length < cats.length) errors.push(capError('search'));
+    const jobs = gCats.map(cat => googleText(cat, CATS[cat].gQuery, rect, { type: CATS[cat].gType }).catch(e => { errors.push(e); return []; }));
     const osmCats = cats.filter(c => c !== 'bar');
     const osmJob = osmSearch(center, km, osmCats).catch(e => { errors.push(Object.assign(e, { osm: true })); return []; });
     const trailJob = cats.includes('hike')
       ? trailSearch(center, km).catch(e => { errors.push(Object.assign(e, { trails: true })); return []; }) : [];
-    onProgress && onProgress(`Searching Google (${jobs.length} queries), OpenStreetMap and Waymarked Trails…`);
+    onProgress && onProgress(jobs.length
+      ? `Searching Google (${jobs.length} ${jobs.length === 1 ? 'search' : 'searches'}), OpenStreetMap and Waymarked Trails…`
+      : 'Searching OpenStreetMap and Waymarked Trails…');
     const lists = await Promise.all([...jobs, osmJob, trailJob]);
-    const cap = errors.find(e => e.cap);
-    if (cap && lists.every(l => !l.length)) throw cap;
     return { places: merge(lists, center, km).filter(sane), errors };
   }
 
   async function inspire(center, onProgress) {
-    const km = 500;
-    const rects = [bbox(center, km), ...tiles(center, km, 2)]; // whole area + 4 quadrants per category
-    const want = { hike: ['hiking trail', 'national park'], bar: ['famous bar'], photo: ['tourist attraction'] };
-    const jobs = [], errors = [];
-    for (const [cat, queries] of Object.entries(want)) {
-      for (const q of queries) for (const r of (q === 'national park' ? [rects[0]] : rects)) {
-        jobs.push(googleText(cat, q, r, { type: cat === 'photo' ? 'tourist_attraction' : cat === 'bar' ? 'bar' : null })
-          .catch(e => { errors.push(e); return []; }));
-      }
-    }
-    onProgress && onProgress(`Finding the most famous places within 500 km (${jobs.length} queries)…`);
-    const lists = await Promise.all(jobs);
-    const cap = errors.find(e => e.cap);
-    if (cap && lists.every(l => !l.length)) throw cap;
+    const km = 500, rect = bbox(center, km), errors = [];
+    const asks = [['hike', 'hiking trail', null], ['hike', 'national park', null], ['bar', 'famous bar', 'bar'], ['photo', 'tourist attraction', 'tourist_attraction']];
+    let lists = [];
+    if (Budget.can('search', asks.length)) {
+      onProgress && onProgress(`Finding the most famous places within 500 km (${asks.length} Google searches)…`);
+      lists = await Promise.all(asks.map(([cat, q, type]) => googleText(cat, q, rect, { type }).catch(e => { errors.push(e); return []; })));
+    } else errors.push(capError('search'));
     const all = merge(lists, center, km).filter(sane);
     const top = {};
     for (const cat of ['hike', 'bar', 'photo']) {
       top[cat] = all.filter(p => p.cat === cat && p.count >= 20).slice(0, 5);
     }
-    // If Google knows fewer than 5 well-reviewed hikes, fill up with famous OSM trails (ones with a Wikipedia page first).
+    // If Google knows fewer than 5 well-reviewed hikes, fill up with famous trails from OpenStreetMap (free).
     if (top.hike.length < 5) {
       const trails = await trailSearch(center, 300).catch(() => []);
       const extra = merge([trails], center, km).filter(t => !top.hike.some(h => norm(h.name) === norm(t.name)));
@@ -323,6 +354,6 @@
     return { top, errors };
   }
 
-  window.Sources = { CATS, explore, inspire, placeById, wikiSummary, distKm, bbox, Usage,
+  window.Sources = { CATS, explore, inspire, placeById, googlePhoto, wikiSummary, distKm, bbox, Budget,
     _test: { osmSearch, trailSearch, merge } }; // _test: lets the free sources be checked without a Google key
 })();

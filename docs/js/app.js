@@ -3,7 +3,7 @@
   'use strict';
   const $ = s => document.querySelector(s);
   const $$ = s => [...document.querySelectorAll(s)];
-  const { CATS, Usage } = window.Sources;
+  const { CATS, Budget } = window.Sources;
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
   const state = {
@@ -34,19 +34,31 @@
   function showSetup(canCancel) {
     $('#setup').classList.remove('hidden');
     $('#key-input').value = localStorage.getItem('wander.key') || '';
-    $('#cap-input').value = Usage.cap();
+    $('#devices-input').value = Budget.devices();
     $('#key-cancel').classList.toggle('hidden', !canCancel);
-    const u = Usage.get();
-    $('#setup-usage').textContent = canCancel ? `Google searches used today: ${u.count} / ${Usage.cap()}` : '';
+    renderUsage(canCancel);
+    renderGuideLink();
     renderInstall();
+  }
+  // How much of its share of each free Google amount this device has used this month.
+  function renderUsage(show) {
+    $('#usage-box').classList.toggle('hidden', !show);
+    if (show) $('#usage-list').innerHTML = Object.entries(Budget.kinds).map(([k, v]) =>
+      `<li><span>${esc(v.label)}</span><span>${Budget.used(k).toLocaleString()} / ${Budget.limit(k).toLocaleString()}</span></li>`).join('');
+  }
+  // The guide is the README of the repository this page is published from (user.github.io/repository/).
+  function renderGuideLink() {
+    const user = /^([\w-]+)\.github\.io$/i.exec(location.hostname), repo = location.pathname.split('/')[1];
+    $('#guide-line').classList.toggle('hidden', !(user && repo));
+    if (user && repo) $('#guide-link').href = `https://github.com/${user[1]}/${repo}#google-setup`;
   }
   $('#key-save').onclick = () => {
     const key = $('#key-input').value.trim();
     if (!/^AIza[\w-]{20,}$/.test(key)) { toast('That does not look like a Google API key (it starts with "AIza").'); return; }
-    const cap = Math.max(10, Math.min(2000, +$('#cap-input').value || 40));
+    const devices = Math.max(1, Math.min(20, Math.round(+$('#devices-input').value) || 2));
     const changed = key !== localStorage.getItem('wander.key');
     localStorage.setItem('wander.key', key);
-    localStorage.setItem('wander.cap', cap);
+    localStorage.setItem('wander.devices', devices);
     if (changed || !window.google) location.reload();
     else $('#setup').classList.add('hidden');
   };
@@ -110,6 +122,7 @@
       gestureHandling: 'greedy', clickableIcons: false,
     };
     if (core.ColorScheme) opts.colorScheme = core.ColorScheme.FOLLOW_SYSTEM;
+    Budget.take('map');   // Google bills one map load each time the app starts: stops here once this device's share is used
     map = new Map($('#map'), opts);
     circle = new Circle({ map: null, strokeColor: '#1f7a5a', strokeOpacity: .8, strokeWeight: 2, fillColor: '#1f7a5a', fillOpacity: .08, clickable: false });
 
@@ -127,27 +140,38 @@
   async function initAutocomplete() {
     const lib = await google.maps.importLibrary('places');
     const slot = $('#ac-slot');
-    if (!lib.PlaceAutocompleteElement) { slot.innerHTML = '<p class="muted small" style="padding:12px">Autocomplete unavailable – long-press the map.</p>'; return; }
+    const PAUSED = 'Search box paused for this month on this device – long-press the map instead.';
+    const pause = msg => { slot.innerHTML = `<p class="muted small search-off">${esc(msg)}</p>`; };
+    if (!lib.PlaceAutocompleteElement) return pause('Place search unavailable – long-press the map.');
+    if (!Budget.can('typing') || !Budget.can('pick')) return pause(PAUSED);
     const ac = new lib.PlaceAutocompleteElement();
     ac.setAttribute('placeholder', 'Search a city, park, region…');
     slot.appendChild(ac);
-    const handle = async place => {
-      await place.fetchFields({ fields: ['displayName', 'location', 'viewport'] });
+    // Google bills the search box's requests. Every keystroke is counted, which is more than Google sends.
+    ac.addEventListener('input', () => { try { Budget.take('typing'); } catch { pause(PAUSED); } });
+    const handle = async (place, label) => {
+      try { Budget.take('pick'); } catch (e) { toast(e.message, 6000); return; }
+      // Location and viewport only: that keeps the pick in Google's cheapest place-details tier (10,000 free a month).
+      try { await place.fetchFields({ fields: ['location', 'viewport'] }); }
+      catch { toast('Google didn’t answer (its daily limit may be used up). Long-press the map instead.', 6000); return; }
       if (!place.location) return;
-      setCenter({ lat: place.location.lat(), lng: place.location.lng(), label: place.displayName }, true);
+      setCenter({ lat: place.location.lat(), lng: place.location.lng(), label: label || 'the chosen place' }, true);
     };
-    ac.addEventListener('gmp-select', ev => ev.placePrediction && handle(ev.placePrediction.toPlace()));
+    ac.addEventListener('gmp-select', ev => {
+      const pr = ev.placePrediction;
+      if (pr) handle(pr.toPlace(), (pr.mainText && pr.mainText.text) || (pr.text && pr.text.text));
+    });
     ac.addEventListener('gmp-placeselect', ev => ev.place && handle(ev.place)); // older API versions
   }
 
   function setCenter(c, fit) {
     state.center = c;
     localStorage.setItem('wander.center', JSON.stringify(c));
-    if (!centerMarker) {
+    if (map && !centerMarker) {
       const el = document.createElement('div'); el.className = 'center-pin';
       centerMarker = new AdvancedMarker({ map, content: el, zIndex: 999 });
     }
-    centerMarker.position = { lat: c.lat, lng: c.lng };
+    if (centerMarker) centerMarker.position = { lat: c.lat, lng: c.lng };
     drawCircle(fit);
     const label = c.label === 'Dropped pin' ? 'here' : c.label;
     $('#search-btn').disabled = false;
@@ -156,7 +180,9 @@
     $('#inspire-btn').textContent = `Inspire me around ${label}`;
   }
 
+  // Without a map (offline, or this month's map loads used up) the lists still work; these functions then do nothing.
   function drawCircle(fit) {
+    if (!map) return;
     if (!state.center || state.tab === 'saved') { circle.setMap(null); return; }
     const km = state.tab === 'inspire' ? 500 : state.radius;
     circle.setCenter(state.center); circle.setRadius(km * 1000); circle.setMap(map);
@@ -167,6 +193,7 @@
 
   function addMarkers(list, ranked) {
     clearMarkers();
+    if (!map) return;
     list.forEach((p, i) => {
       const el = document.createElement('div');
       el.className = `pin ${p.cat}${ranked ? ' top' : ''}`;
@@ -253,11 +280,11 @@
 
   function warnText(errors) {
     if (!errors.length) return '';
-    const cap = errors.find(e => e.cap);
-    if (cap) return cap.message + ' Showing partial results.';
+    errors.forEach(e => console.warn(e));
+    const limit = errors.find(e => e.cap || e.quota);
+    if (limit) return `${limit.message} Free sources (trails, viewpoints, landmarks) still work.`;
     const osm = errors.find(e => e.osm), trails = errors.find(e => e.trails);
     const g = errors.find(e => !e.osm && !e.trails);
-    errors.forEach(e => console.warn(e));
     if (g && (osm || trails)) return 'Some sources failed to answer – results may be incomplete.';
     if (g) return 'Some Google searches failed – results may be incomplete.';
     if (osm && trails) return 'OpenStreetMap didn’t answer this time (it gets busy) – Google results shown. Try again for more trails & viewpoints.';
@@ -268,7 +295,8 @@
   /* ---------------- rendering ---------------- */
   function itemHTML(p, rank) {
     const fav = Favs.has(p.id);
-    const thumb = p.thumb || (p.source === 'osm' && p.photo) ? `style="background-image:url('${esc(p.thumb || p.photo)}')"` : '';
+    // Lists show only free photos (OpenStreetMap). Google bills every photo, so its photos load only when a place is opened.
+    const thumb = p.source === 'osm' && p.photo ? `style="background-image:url('${esc(p.photo)}')"` : '';
     const meta = [];
     if (p.rating) meta.push(`<span><span class="star">★</span> ${p.rating.toFixed(1)} (${p.count.toLocaleString()})</span>`);
     else if (p.source === 'osm') meta.push('<span>OpenStreetMap</span>');
@@ -342,7 +370,7 @@
     bindList(flat);
     clearMarkers();
     // Number markers 1–5 per category.
-    order.forEach(cat => (top[cat] || []).forEach((p, i) => {
+    if (map) order.forEach(cat => (top[cat] || []).forEach((p, i) => {
       const el = document.createElement('div');
       el.className = `pin ${cat} top`; el.innerHTML = `<span>${i + 1}</span>`;
       const m = new AdvancedMarker({ map, position: { lat: p.lat, lng: p.lng }, content: el, title: p.name, gmpClickable: true });
@@ -358,7 +386,7 @@
     if (state.center) favs.forEach(f => (f.dist = window.Sources.distKm(state.center, f)));
     $('#sheet-count').textContent = `${favs.length} saved`;
     $('#list').innerHTML = favs.length ? favs.map(p => itemHTML(p)).join('')
-      : '<div class="empty">Tap ☆ on any place to build your trip list. Saved places stay on this phone.</div>';
+      : '<div class="empty">Tap ☆ on any place to build your trip list. Saved places stay on this device.</div>';
     bindList(favs);
     addMarkers(favs, false);
     if (favs.length) fitTo(favs);
@@ -366,6 +394,7 @@
   }
 
   function fitTo(list) {
+    if (!map) return;
     const b = new google.maps.LatLngBounds();
     list.forEach(p => b.extend({ lat: p.lat, lng: p.lng }));
     if (state.center && state.tab !== 'saved') b.extend(state.center);
@@ -389,19 +418,23 @@
 
   function renderDetail(p) {
     const w = p._wiki || {};
-    const img = p.photo || w.image;
+    const gimg = p.source === 'google' ? window.Sources.googlePhoto(p) : null;   // counted against this device's share
+    const gShown = !!gimg && !gimg.dataset.failed;
+    const freeImg = p.source === 'osm' ? (p.photo || w.image) : null;
     const desc = p.source === 'google' ? p.summary : (w.extract || p.summary);
     const gmaps = p.url || (p.gid
       ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.name)}&query_place_id=${p.gid}`
       : `https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lng}`);
     const dir = `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}` + (p.gid ? `&destination_place_id=${p.gid}` : '');
     const fav = Favs.has(p.id);
-    const credit = p.photoCredit ? `Photo: <a href="${esc(p.photoCredit.uri)}" target="_blank" rel="noopener">${esc(p.photoCredit.name)}</a> · ` : '';
+    const credit = gShown && p.photoCredit ? `Photo: <a href="${esc(p.photoCredit.uri)}" target="_blank" rel="noopener">${esc(p.photoCredit.name)}</a> · ` : '';
     const src = p.source === 'google' ? `${credit}Data © Google` :
       `Data © <a href="${esc(p.osmUrl)}" target="_blank" rel="noopener">OpenStreetMap contributors</a>` +
       (w.url ? ` · <a href="${esc(w.url)}" target="_blank" rel="noopener">Wikipedia</a>` : '');
+    const noPhoto = p.source === 'google' && p.photo && !gimg
+      ? '<p class="hint">No photo: this device has used its share of Google’s free photos for this month.</p>' : '';
     $('#detail-body').innerHTML = `
-      <div class="hero" ${img ? `style="background-image:url('${esc(img)}')"` : ''}>${img ? '' : CATS[p.cat].emoji}</div>
+      <div class="hero" ${freeImg ? `style="background-image:url('${esc(freeImg)}')"` : ''}>${freeImg || gShown ? '' : CATS[p.cat].emoji}</div>
       <div class="detail-inner">
         <span class="tag ${p.cat}">${CATS[p.cat].label}</span>
         <h3>${esc(p.name)}</h3>
@@ -416,8 +449,14 @@
           <a class="btn ghost" href="${esc(dir)}" target="_blank" rel="noopener">Directions</a>
         </div>
         <div class="actions"><button class="btn ghost" id="detail-fav">${fav ? '★ Saved' : '☆ Save to favourites'}</button></div>
+        ${noPhoto}
         <p class="src">${src}</p>
       </div>`;
+    if (gShown) {
+      const hero = $('#detail-body .hero');
+      gimg.onerror = () => { gimg.dataset.failed = '1'; gimg.remove(); hero.textContent = CATS[p.cat].emoji; };
+      hero.appendChild(gimg);   // the same picture each time: moving it doesn't load it again
+    }
     $('#detail-fav').onclick = () => {
       const on = Favs.toggle(p);
       $('#detail-fav').textContent = on ? '★ Saved' : '☆ Save to favourites';

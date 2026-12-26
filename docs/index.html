@@ -24,14 +24,20 @@
       <p class="muted">Hikes, picture spots, bars and landmarks around any place on Earth.</p>
       <label for="key-input">Google Maps API key</label>
       <input id="key-input" type="text" autocomplete="off" spellcheck="false" placeholder="AIza…">
-      <p class="hint">The key stays on this device only (it is never put in the code on GitHub). See the setup guide for how to create one with spending caps.</p>
-      <label for="cap-input">Max Google searches per day (safety cap)</label>
-      <input id="cap-input" type="number" min="10" max="2000" step="10" value="40">
+      <p class="hint">The key stays on this device only; it is never put in the code on GitHub.</p>
+      <p id="guide-line" class="hint"><a id="guide-link" target="_blank" rel="noopener">Setup guide: a Google key that can’t cost you money</a></p>
+      <label for="devices-input">Devices that use this key</label>
+      <input id="devices-input" type="number" min="1" max="20" step="1" value="2" inputmode="numeric">
+      <p class="hint">Google gives a free amount of each kind of request every month. WanderMe shares it out between your devices and stops each one before its share runs out. Count every phone, computer and browser where you paste this key.</p>
       <div class="row">
         <button id="key-save" class="btn primary">Save &amp; start</button>
         <button id="key-cancel" class="btn ghost hidden">Cancel</button>
       </div>
-      <p id="setup-usage" class="hint"></p>
+      <div id="usage-box" class="usage-box hidden">
+        <h2>Google this month, on this device</h2>
+        <ul id="usage-list" class="usage-list"></ul>
+        <p class="hint">Each line stops at this device’s share of Google’s free amount. The counts start again on the 1st.</p>
+      </div>
       <div id="install-box" class="install-box hidden">
         <h2>Install WanderMe</h2>
         <p id="install-text" class="hint"></p>
