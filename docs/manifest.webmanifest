@@ -1,8 +1,8 @@
 {
   "id": "./",
   "lang": "en",
-  "name": "Wander – things to do nearby",
-  "short_name": "Wander",
+  "name": "WanderMe",
+  "short_name": "WanderMe",
   "description": "Hikes, picture spots, bars and landmarks around any place on Earth.",
   "start_url": "./",
   "scope": "./",

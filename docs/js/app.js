@@ -1,4 +1,4 @@
-/* Wander – UI: map, search, filters, bottom sheet, Explore / Inspire me / Saved, place detail. */
+/* WanderMe – UI: map, search, filters, bottom sheet, Explore / Inspire me / Saved, place detail. */
 (function () {
   'use strict';
   const $ = s => document.querySelector(s);
@@ -72,8 +72,8 @@
     const ua = navigator.userAgent;
     const kind = /iphone|ipad/i.test(ua) ? 'ios' : /android/i.test(ua) ? 'android' : 'computer';
     btn.classList.toggle('hidden', !installOffer || installed);
-    if (installed) text.textContent = `Wander is installed. Open it from its icon${kind === 'computer' ? ' in the Start menu or on the desktop' : ' among your other apps'}. You can close this tab.`;
-    else if (installOffer) text.textContent = 'Wander gets its own icon and opens in its own window, without the browser around it. Your key and saved places stay.';
+    if (installed) text.textContent = `WanderMe is installed. Open it from its icon${kind === 'computer' ? ' in the Start menu or on the desktop' : ' among your other apps'}. You can close this tab.`;
+    else if (installOffer) text.textContent = 'WanderMe gets its own icon and opens in its own window, without the browser around it. Your key and saved places stay.';
     else text.textContent = INSTALL_HELP[kind] + ' Already installed? Then open it from its icon.';
   }
   $('#install-btn').onclick = async () => {

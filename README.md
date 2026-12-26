@@ -1,16 +1,16 @@
-# Wander – things to do anywhere
+# WanderMe – things to do anywhere
 
 Pick a place and a radius (1–100 km) to see **hikes, picture spots, bars and historical landmarks**, or tap **Inspire me** for the 5 most famous hikes, bars and picture spots within 500 km. It runs in the browser and installs like an app on phone and computer.
 
 ## Use it
 
-Open the GitHub Pages address of this repository in Chrome (or Edge on a computer), paste your Google Maps API key, and press **Install** under *Settings* (⚙). Wander then gets its own icon and opens in its own window. The key and your saved places stay on the device.
+Open the GitHub Pages address of this repository in Chrome (or Edge on a computer), paste your Google Maps API key, and press **Install** under *Settings* (⚙). WanderMe then gets its own icon and opens in its own window. The key and your saved places stay on the device.
 
 - **Android:** Chrome → the Install button, or menu ⋮ → “Install and create shortcut” → “Install”.
 - **Computer:** Chrome → the Install button, or menu ⋮ → “Cast, save, and share” → “Install page as app”. Edge: menu … → “Apps” → “Install this site as an app”.
 - **iPhone:** Safari → Share → “Add to Home Screen”.
 
-Installed copies update themselves: every time Wander opens with a connection, it loads the newest version from GitHub.
+Installed copies update themselves: every time WanderMe opens with a connection, it loads the newest version from GitHub.
 
 **Data sources**
 | What | Source | Cost |
@@ -67,6 +67,8 @@ docs/sw.js                 makes it installable; network first, so installed cop
 docs/manifest.webmanifest  app name, icons and id (keep "id": "./" so installed copies stay recognised)
 docs/icons/                app icons
 ```
+
+Settings and saved places are stored under names that start with `wander.`, from before the app was renamed WanderMe. Leave them, and the manifest id, as they are: changing them would make installed copies lose the key and saved places, or install a second time.
 
 ## Known limits
 - Google's Text Search returns at most 20 places per query, so very dense areas show the best-known ones, not every bar.
