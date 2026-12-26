@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
+  <meta name="theme-color" content="#1f7a5a" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#111815" media="(prefers-color-scheme: dark)">
+  <meta name="color-scheme" content="light dark">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Wander">
+  <title>Wander</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <!-- First-run / settings screen -->
+  <section id="setup" class="screen hidden" aria-labelledby="setup-title">
+    <div class="setup-card">
+      <h1 id="setup-title">Wander</h1>
+      <p class="muted">Hikes, picture spots, bars and landmarks around any place on Earth.</p>
+      <label for="key-input">Google Maps API key</label>
+      <input id="key-input" type="text" autocomplete="off" spellcheck="false" placeholder="AIza…">
+      <p class="hint">The key stays on this device only (it is never put in the code on GitHub). See the setup guide for how to create one with spending caps.</p>
+      <label for="cap-input">Max Google searches per day (safety cap)</label>
+      <input id="cap-input" type="number" min="10" max="2000" step="10" value="40">
+      <div class="row">
+        <button id="key-save" class="btn primary">Save &amp; start</button>
+        <button id="key-cancel" class="btn ghost hidden">Cancel</button>
+      </div>
+      <p id="setup-usage" class="hint"></p>
+      <div id="install-box" class="install-box hidden">
+        <h2>Install Wander</h2>
+        <p id="install-text" class="hint"></p>
+        <button id="install-btn" class="btn primary hidden">Install</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Main app -->
+  <main id="app" class="hidden">
+    <div id="map" aria-label="Map"></div>
+
+    <header class="topbar">
+      <div id="ac-slot" class="search-slot"></div>
+      <button id="settings-btn" class="icon-btn" aria-label="Settings">
+        <svg viewBox="0 0 24 24"><path d="M12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7Zm7.4-2.5.1-1-.1-1 2.1-1.6-2-3.5-2.5 1a7.6 7.6 0 0 0-1.7-1L15 3h-4l-.4 2.6c-.6.2-1.2.6-1.7 1l-2.5-1-2 3.5L6.6 11l-.1 1 .1 1-2.1 1.6 2 3.5 2.5-1c.5.4 1.1.8 1.7 1L11 21h4l.4-2.6c.6-.3 1.2-.6 1.7-1l2.5 1 2-3.5-2.2-1.9Z"/></svg>
+      </button>
+    </header>
+
+    <div id="explore-controls" class="controls">
+      <div class="radius-row">
+        <label for="radius">Radius</label>
+        <input id="radius" type="range" min="1" max="100" value="20">
+        <output id="radius-out">20 km</output>
+      </div>
+      <div class="chips" role="group" aria-label="Filters">
+        <button class="chip on" data-cat="hike"><span class="dot hike"></span>Hikes</button>
+        <button class="chip on" data-cat="photo"><span class="dot photo"></span>Picture spots</button>
+        <button class="chip on" data-cat="bar"><span class="dot bar"></span>Bars</button>
+        <button class="chip on" data-cat="history"><span class="dot history"></span>Landmarks</button>
+      </div>
+      <button id="search-btn" class="btn primary wide" disabled>Pick a place or long-press the map</button>
+    </div>
+
+    <div id="inspire-controls" class="controls hidden">
+      <p class="muted small">Top 5 famous hikes, bars and picture spots within <b>500 km</b> of the chosen place.</p>
+      <button id="inspire-btn" class="btn primary wide" disabled>Pick a place or long-press the map</button>
+    </div>
+
+    <!-- Bottom sheet -->
+    <section id="sheet" class="sheet" data-state="peek" aria-label="Results">
+      <div class="sheet-handle" id="sheet-handle"><span></span></div>
+      <div class="sheet-head">
+        <h2 id="sheet-title">Results</h2>
+        <span id="sheet-count" class="muted small"></span>
+      </div>
+      <div id="status" class="status hidden"></div>
+      <div id="list" class="list"></div>
+    </section>
+
+    <nav class="tabbar" role="tablist">
+      <button class="tab on" data-tab="explore" role="tab">
+        <svg viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 0-7 7c0 5.2 7 13 7 13s7-7.8 7-13a7 7 0 0 0-7-7Zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5Z"/></svg>Explore</button>
+      <button class="tab" data-tab="inspire" role="tab">
+        <svg viewBox="0 0 24 24"><path d="m12 2 2.9 6.6 7.1.6-5.4 4.7 1.6 7L12 17.3 5.8 21l1.6-7L2 9.2l7.1-.6L12 2Z"/></svg>Inspire me</button>
+      <button class="tab" data-tab="saved" role="tab">
+        <svg viewBox="0 0 24 24"><path d="M6 2h12a1 1 0 0 1 1 1v19l-7-4-7 4V3a1 1 0 0 1 1-1Z"/></svg>Saved</button>
+    </nav>
+  </main>
+
+  <!-- Place detail -->
+  <div id="detail" class="detail hidden" role="dialog" aria-modal="true">
+    <div class="detail-card">
+      <button id="detail-close" class="icon-btn close" aria-label="Close">✕</button>
+      <div id="detail-body"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="js/sources.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
